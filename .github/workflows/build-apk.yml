@@ -19,7 +19,7 @@ jobs:
 
       - name: Install web dependencies & sync Android assets
         run: |
-          npm ci
+          npm ci --legacy-peer-deps
           node scripts/prepare-android-assets.mjs
 
       - name: Set up JDK 17
