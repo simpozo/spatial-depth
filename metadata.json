@@ -1,0 +1,6 @@
+{
+  "name": "One UI 9.0 Escena Espacial",
+  "description": "Estudio local de fondos de pantalla espaciales 3D para Samsung One UI 9.0 con mapa de profundidad en el dispositivo, segmentación de capas y efecto parallax por giroscopio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
