@@ -2,7 +2,7 @@ import type { WallpaperTarget } from './wallpaperStore';
 
 export interface NativeSamsungBridge {
   isNativeAndroid?: () => boolean;
-  applyWallpaper: (dataUrl: string, target: WallpaperTarget) => string;
+  applySpatialWallpaper: (backgroundDataUrl: string, foregroundDataUrl: string, intensity: number, target: WallpaperTarget) => string;
 }
 
 export interface NativeApplyResult {
@@ -23,7 +23,7 @@ export function getNativeSamsungBridge(
     : undefined,
 ): NativeSamsungBridge | null {
   const bridge = win?.SamsungWallpaperBridge;
-  if (!bridge || typeof bridge.applyWallpaper !== 'function') {
+  if (!bridge || typeof bridge.applySpatialWallpaper !== 'function') {
     return null;
   }
   return bridge;
@@ -44,36 +44,25 @@ export function isNativeAndroidRuntime(
  * Safely no-ops with `{ usedNativeBridge: false, ok: true }` in standard web browsers.
  */
 export function applyWallpaperViaNativeBridge(
-  dataUrl: string,
+  backgroundDataUrl: string,
+  foregroundDataUrl: string,
+  intensity: number,
   target: WallpaperTarget,
   win: { SamsungWallpaperBridge?: NativeSamsungBridge } | undefined = typeof window !== 'undefined'
     ? window
     : undefined,
 ): NativeApplyResult {
   const bridge = getNativeSamsungBridge(win);
-  if (!bridge) {
-    return { usedNativeBridge: false, ok: true };
-  }
+  if (!bridge) return { usedNativeBridge: false, ok: false, message: 'La función requiere la APK Android.' };
 
   try {
-    const response = bridge.applyWallpaper(dataUrl, target);
-    if (response === 'OK') {
-      return { usedNativeBridge: true, ok: true };
+    const response = bridge.applySpatialWallpaper(backgroundDataUrl, foregroundDataUrl, intensity, target);
+    if (response === 'OPENED') {
+      return { usedNativeBridge: true, ok: true, message: 'Se abrió el selector de fondos animados de Android. Confirma allí la aplicación.' };
     }
-    const cleanErr = response.startsWith('ERROR:')
-      ? response.slice('ERROR:'.length)
-      : response;
-    return {
-      usedNativeBridge: true,
-      ok: false,
-      message: cleanErr || 'No se pudo aplicar el fondo desde Android.',
-    };
+    const cleanErr = response.startsWith('ERROR:') ? response.slice('ERROR:'.length) : response;
+    return { usedNativeBridge: true, ok: false, message: cleanErr || 'No se pudo preparar el fondo animado.' };
   } catch (err) {
-    return {
-      usedNativeBridge: true,
-      ok: false,
-      message:
-        err instanceof Error ? err.message : 'Error de comunicación con Android WallpaperManager.',
-    };
+    return { usedNativeBridge: true, ok: false, message: err instanceof Error ? err.message : 'Error al preparar el fondo animado de Android.' };
   }
 }

@@ -184,30 +184,27 @@ import {
   isNativeAndroidRuntime,
 } from './androidBridge';
 
-test('androidBridge safely no-ops in web browser and invokes native WallpaperManager in Android APK', () => {
+test('androidBridge requires native live-wallpaper bridge and opens Android confirmation UI', () => {
   assert.equal(isNativeAndroidRuntime({}), false);
-  const webRes = applyWallpaperViaNativeBridge('data:image/png;base64,AAA', 'both', {});
-  assert.deepEqual(webRes, { usedNativeBridge: false, ok: true });
+  const webRes = applyWallpaperViaNativeBridge('bg', 'fg', 75, 'both', {});
+  assert.equal(webRes.ok, false);
 
-  const calls: Array<{ dataUrl: string; target: string }> = [];
+  const calls: Array<{ background: string; foreground: string; intensity: number; target: string }> = [];
   const fakeAndroidWin = {
     SamsungWallpaperBridge: {
       isNativeAndroid: () => true,
-      applyWallpaper: (dataUrl: string, target: string) => {
-        calls.push({ dataUrl, target });
-        return 'OK';
+      applySpatialWallpaper: (background: string, foreground: string, intensity: number, target: string) => {
+        calls.push({ background, foreground, intensity, target });
+        return 'OPENED';
       },
     },
   };
 
   assert.equal(isNativeAndroidRuntime(fakeAndroidWin), true);
-  const nativeRes = applyWallpaperViaNativeBridge(
-    'data:image/png;base64,BBB',
-    'cover',
-    fakeAndroidWin,
-  );
-  assert.deepEqual(nativeRes, { usedNativeBridge: true, ok: true });
+  const nativeRes = applyWallpaperViaNativeBridge('bg-data', 'fg-data', 82, 'lock', fakeAndroidWin);
+  assert.equal(nativeRes.ok, true);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].target, 'cover');
+  assert.equal(calls[0].target, 'lock');
+  assert.equal(calls[0].intensity, 82);
 });
 

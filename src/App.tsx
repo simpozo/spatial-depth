@@ -148,6 +148,30 @@ export default function App() {
   const handleConfirmTarget = async (target: WallpaperTarget) => {
     if (!pendingApply) return;
     const option = WALLPAPER_TARGET_OPTIONS.find((o) => o.id === target);
+    let nativeSuffix = '';
+    if (isNativeAndroid) {
+      try {
+        const processed = await processImageForSpatialScene(selectedPhoto.src);
+        const res = applyWallpaperViaNativeBridge(
+          processed.backgroundCanvas.toDataURL('image/png'),
+          processed.foregroundCanvas.toDataURL('image/png'),
+          pendingApply.settings.intensity,
+          target,
+        );
+        if (!res.ok) {
+          setLastAppliedNotice(`No se pudo preparar el fondo: ${res.message ?? 'Error desconocido'}`);
+          return;
+        }
+        nativeSuffix = ` ${res.message ?? 'Confirma la aplicación en Android.'}`;
+      } catch (error) {
+        setLastAppliedNotice(`No se pudo preparar el fondo 3D: ${error instanceof Error ? error.message : 'Error desconocido'}`);
+        return;
+      }
+    } else {
+      setLastAppliedNotice('Para aplicar el fondo 3D real necesitas instalar la versión APK de Android.');
+      return;
+    }
+
     const nextState = applyWallpaperToTargets(
       wallpapersState,
       {
@@ -164,26 +188,7 @@ export default function App() {
     setWallpapersState(nextState);
     setIsApplyDialogOpen(false);
     setPendingApply(null);
-
-    let nativeSuffix = '';
-    if (isNativeAndroid) {
-      try {
-        const processed = await processImageForSpatialScene(selectedPhoto.src);
-        const dataUrl = processed.originalCanvas.toDataURL('image/png');
-        const res = applyWallpaperViaNativeBridge(dataUrl, target);
-        nativeSuffix = res.ok
-          ? ' (aplicado en el sistema Android).'
-          : ` (${res.message ?? 'guardado en la app'}).`;
-      } catch {
-        nativeSuffix = '.';
-      }
-    } else {
-      nativeSuffix = '.';
-    }
-
-    setLastAppliedNotice(
-      `"${selectedPhoto.title}" definido como fondo de pantalla en ${option?.label ?? 'tu Samsung'}${nativeSuffix}`,
-    );
+    setLastAppliedNotice(`"${selectedPhoto.title}" preparado como fondo espacial para ${option?.label ?? 'tu Samsung'}.${nativeSuffix}`);
     setView('home');
   };
 

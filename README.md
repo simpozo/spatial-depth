@@ -18,3 +18,10 @@ View your app in AI Studio: https://ai.studio/apps/eda61e0c-132e-4129-97d0-22112
 2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
 3. Run the app:
    `npm run dev`
+
+
+## Motor de fondo espacial Android (implementación inicial)
+
+La APK ahora incluye `SpatialWallpaperService`, un servicio nativo de fondo animado. La interfaz procesa la imagen en dos capas (fondo reconstruido y primer plano transparente), las entrega a `SamsungWallpaperBridge` y abre el selector nativo de fondos animados. El servicio dibuja ambas capas y usa el sensor de rotación para desplazar cada plano en direcciones opuestas.
+
+**Importante:** esta implementación debe compilarse e instalarse en un Samsung real para validar orientación del sensor, permisos, rendimiento y compatibilidad del selector de One UI. Android estándar normalmente aplica los live wallpapers a Inicio; la disponibilidad de Bloqueo depende del selector del fabricante. La ventana de la funda Smart View no está expuesta por una API pública estándar y no se considera soportada por esta versión.
