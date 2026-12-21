@@ -2,67 +2,79 @@ import type { WallpaperTarget } from './wallpaperStore';
 
 export interface NativeSamsungBridge {
   isNativeAndroid?: () => boolean;
-  applySpatialWallpaper: (backgroundDataUrl: string, foregroundDataUrl: string, intensity: number, target: WallpaperTarget) => string;
+  beginSpatialWallpaper: (intensity: number, target: WallpaperTarget) => string;
+  appendSpatialLayer: (id: string, layer: 'background' | 'foreground', chunk: string) => string;
+  finishSpatialWallpaper: (id: string) => string;
+  getSpatialWallpaperStatus: () => string;
+  cancelSpatialWallpaper: (id: string) => void;
 }
-
 export interface NativeApplyResult {
   usedNativeBridge: boolean;
   ok: boolean;
   message?: string;
 }
-
 declare global {
-  interface Window {
-    SamsungWallpaperBridge?: NativeSamsungBridge;
-  }
+  interface Window { SamsungWallpaperBridge?: NativeSamsungBridge }
 }
-
-export function getNativeSamsungBridge(
-  win: { SamsungWallpaperBridge?: NativeSamsungBridge } | undefined = typeof window !== 'undefined'
-    ? window
-    : undefined,
-): NativeSamsungBridge | null {
+export function getNativeSamsungBridge(win: { SamsungWallpaperBridge?: NativeSamsungBridge } | undefined = typeof window !== 'undefined' ? window : undefined): NativeSamsungBridge | null {
   const bridge = win?.SamsungWallpaperBridge;
-  if (!bridge || typeof bridge.applySpatialWallpaper !== 'function') {
-    return null;
-  }
-  return bridge;
+  return bridge && typeof bridge.beginSpatialWallpaper === 'function' &&
+    typeof bridge.appendSpatialLayer === 'function' &&
+    typeof bridge.finishSpatialWallpaper === 'function' &&
+    typeof bridge.getSpatialWallpaperStatus === 'function' ? bridge : null;
+}
+export function isNativeAndroidRuntime(win: { SamsungWallpaperBridge?: NativeSamsungBridge } | undefined = typeof window !== 'undefined' ? window : undefined): boolean {
+  const bridge = getNativeSamsungBridge(win);
+  return !!bridge && (typeof bridge.isNativeAndroid !== 'function' || Boolean(bridge.isNativeAndroid()));
 }
 
-export function isNativeAndroidRuntime(
-  win: { SamsungWallpaperBridge?: NativeSamsungBridge } | undefined = typeof window !== 'undefined'
-    ? window
-    : undefined,
-): boolean {
-  const bridge = getNativeSamsungBridge(win);
-  if (!bridge) return false;
-  return typeof bridge.isNativeAndroid === 'function' ? Boolean(bridge.isNativeAndroid()) : true;
+export function encodeCanvasAsync(canvas: HTMLCanvasElement, type: 'image/jpeg' | 'image/png'): Promise<string> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (!blob) { reject(new Error('No se pudo codificar la imagen.')); return; }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsDataURL(blob);
+    }, type, .9);
+  });
 }
-
-/**
- * Invokes Android's native WallpaperManager when running inside the compiled APK.
- * Safely no-ops with `{ usedNativeBridge: false, ok: true }` in standard web browsers.
- */
-export function applyWallpaperViaNativeBridge(
-  backgroundDataUrl: string,
-  foregroundDataUrl: string,
-  intensity: number,
-  target: WallpaperTarget,
-  win: { SamsungWallpaperBridge?: NativeSamsungBridge } | undefined = typeof window !== 'undefined'
-    ? window
-    : undefined,
-): NativeApplyResult {
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+function ensureOk(value: string, expected: string) {
+  if (value !== expected) throw new Error(value.replace(/^ERROR:/, '') || 'Error en el puente Android.');
+}
+export async function applyWallpaperViaNativeBridge(
+  backgroundDataUrl: string, foregroundDataUrl: string, intensity: number, target: WallpaperTarget,
+  win: { SamsungWallpaperBridge?: NativeSamsungBridge } | undefined = typeof window !== 'undefined' ? window : undefined,
+): Promise<NativeApplyResult> {
   const bridge = getNativeSamsungBridge(win);
-  if (!bridge) return { usedNativeBridge: false, ok: false, message: 'La función requiere la APK Android.' };
-
+  if (!bridge) return { usedNativeBridge: false, ok: false, message: 'La función requiere la APK Android actualizada.' };
+  let id: string | null = null;
   try {
-    const response = bridge.applySpatialWallpaper(backgroundDataUrl, foregroundDataUrl, intensity, target);
-    if (response === 'OPENED') {
-      return { usedNativeBridge: true, ok: true, message: 'Se abrió el selector de fondos animados de Android. Confirma allí la aplicación.' };
+    const begun = bridge.beginSpatialWallpaper(intensity, target);
+    if (!begun || begun.startsWith('ERROR:')) throw new Error(begun.replace(/^ERROR:/, ''));
+    id = begun;
+    const layers = [['background', backgroundDataUrl], ['foreground', foregroundDataUrl]] as const;
+    for (const [layer, data] of layers) {
+      const base64 = data.slice(data.indexOf(',') + 1);
+      if (!base64 || base64.length % 4 !== 0) throw new Error('Imagen no válida.');
+      for (let offset = 0; offset < base64.length; offset += 32768) {
+        ensureOk(bridge.appendSpatialLayer(id, layer, base64.slice(offset, offset + 32768)), 'OK');
+        // Let the WebView paint and process touch input between bounded calls.
+        await sleep(0);
+      }
     }
-    const cleanErr = response.startsWith('ERROR:') ? response.slice('ERROR:'.length) : response;
-    return { usedNativeBridge: true, ok: false, message: cleanErr || 'No se pudo preparar el fondo animado.' };
-  } catch (err) {
-    return { usedNativeBridge: true, ok: false, message: err instanceof Error ? err.message : 'Error al preparar el fondo animado de Android.' };
+    ensureOk(bridge.finishSpatialWallpaper(id), 'PROCESSING');
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const status = bridge.getSpatialWallpaperStatus();
+      if (status === 'OPENED') return { usedNativeBridge: true, ok: true, message: 'Confirma la pantalla de destino en el selector de fondos animados de Android.' };
+      if (status !== 'PROCESSING') throw new Error(status.replace(/^ERROR:/, '') || 'Error al abrir el selector.');
+      await sleep(150);
+    }
+    throw new Error('Android tardó demasiado en preparar el fondo. Volvé a intentarlo.');
+  } catch (error) {
+    if (id) try { bridge.cancelSpatialWallpaper(id); } catch { /* ignore cleanup failure */ }
+    return { usedNativeBridge: true, ok: false, message: error instanceof Error ? error.message : 'Error al preparar el fondo animado.' };
   }
 }

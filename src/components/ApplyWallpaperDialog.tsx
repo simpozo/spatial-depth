@@ -8,6 +8,8 @@ interface ApplyWallpaperDialogProps {
   open: boolean;
   photoTitle: string;
   spatialEnabled: boolean;
+  busy?: boolean;
+  error?: string | null;
   onSelectTarget: (target: WallpaperTarget) => void;
   onClose: () => void;
 }
@@ -23,6 +25,8 @@ export function ApplyWallpaperDialog({
   open,
   photoTitle,
   spatialEnabled,
+  busy = false,
+  error = null,
   onSelectTarget,
   onClose,
 }: ApplyWallpaperDialogProps) {
@@ -55,6 +59,7 @@ export function ApplyWallpaperDialog({
           </div>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
             aria-label="Cerrar diálogo"
             className="min-h-[44px] min-w-[44px] -mr-2 -mt-2 flex items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
@@ -64,12 +69,15 @@ export function ApplyWallpaperDialog({
         </div>
 
         <div className="px-4 pb-5 pt-1 space-y-2">
+          {busy && <p role="status" className="p-3 text-blue-600">Preparando fondo animado…</p>}
+          {error && <p role="alert" className="p-3 text-red-600">{error}</p>}
           {WALLPAPER_TARGET_OPTIONS.map((option) => {
             const Icon = TARGET_ICONS[option.id];
             return (
               <button
                 key={option.id}
                 type="button"
+                disabled={busy}
                 onClick={() => onSelectTarget(option.id)}
                 className="w-full min-h-[64px] flex items-center gap-3.5 px-4 py-3 rounded-2xl text-left bg-[#F4F6FA] dark:bg-[#202634] hover:bg-[#E9EFFB] dark:hover:bg-[#273145] focus-visible:outline-2 focus-visible:outline-[#0381FE] transition-colors group"
               >
@@ -101,6 +109,7 @@ export function ApplyWallpaperDialog({
           </span>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
             className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-white/10 rounded-full transition-colors whitespace-nowrap shrink-0"
           >

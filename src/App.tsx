@@ -6,18 +6,17 @@ import { PhotoPickerView } from './components/PhotoPickerView';
 import { PreviewStudioView } from './components/PreviewStudioView';
 import {
   applyWallpaperViaNativeBridge,
+  encodeCanvasAsync,
   isNativeAndroidRuntime,
 } from './engine/androidBridge';
 import { INITIAL_WALLPAPERS_STATE, SAMPLE_PHOTOS } from './engine/catalog';
 import { processImageForSpatialScene } from './engine/processImage';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
-  applyWallpaperToTargets,
   DEFAULT_SPATIAL_SETTINGS,
   deserializeWallpapersState,
   serializeWallpapersState,
   STORAGE_KEY,
-  WALLPAPER_TARGET_OPTIONS,
   type ActiveWallpapersState,
   type PhotoItem,
   type SavedSpatialWallpaper,
@@ -39,6 +38,8 @@ export default function App() {
     separationScore: number;
   } | null>(null);
   const [isApplyDialogOpen, setIsApplyDialogOpen] = useState(false);
+  const [isApplying, setIsApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
   const [isAndroidModalOpen, setIsAndroidModalOpen] = useState(false);
   const [lastAppliedNotice, setLastAppliedNotice] = useState<string | null>(null);
   const [gyroActive, setGyroActive] = useState(false);
@@ -48,7 +49,7 @@ export default function App() {
     usePWAInstall();
   const isNativeAndroid = isNativeAndroidRuntime();
 
-  const [wallpapersState, setWallpapersState] = useState<ActiveWallpapersState>(() => {
+  const [wallpapersState] = useState<ActiveWallpapersState>(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       return deserializeWallpapersState(raw, INITIAL_WALLPAPERS_STATE);
@@ -141,55 +142,41 @@ export default function App() {
     settings: SpatialSettings,
     separationScore: number,
   ) => {
+    setApplyError(null);
     setPendingApply({ settings, separationScore });
     setIsApplyDialogOpen(true);
   };
 
   const handleConfirmTarget = async (target: WallpaperTarget) => {
-    if (!pendingApply) return;
-    const option = WALLPAPER_TARGET_OPTIONS.find((o) => o.id === target);
-    let nativeSuffix = '';
-    if (isNativeAndroid) {
-      try {
-        const processed = await processImageForSpatialScene(selectedPhoto.src);
-        const res = applyWallpaperViaNativeBridge(
-          processed.backgroundCanvas.toDataURL('image/png'),
-          processed.foregroundCanvas.toDataURL('image/png'),
-          pendingApply.settings.intensity,
-          target,
-        );
-        if (!res.ok) {
-          setLastAppliedNotice(`No se pudo preparar el fondo: ${res.message ?? 'Error desconocido'}`);
-          return;
-        }
-        nativeSuffix = ` ${res.message ?? 'Confirma la aplicación en Android.'}`;
-      } catch (error) {
-        setLastAppliedNotice(`No se pudo preparar el fondo 3D: ${error instanceof Error ? error.message : 'Error desconocido'}`);
-        return;
-      }
-    } else {
-      setLastAppliedNotice('Para aplicar el fondo 3D real necesitas instalar la versión APK de Android.');
+    if (!pendingApply || isApplying) return;
+    setApplyError(null);
+    if (!isNativeAndroid) {
+      setApplyError('Para aplicar el fondo real necesitás la APK Android actualizada.');
       return;
     }
-
-    const nextState = applyWallpaperToTargets(
-      wallpapersState,
-      {
-        id: `wp-${selectedPhoto.id}-${Date.now()}`,
-        photoId: selectedPhoto.id,
-        title: selectedPhoto.title,
-        src: selectedPhoto.src,
-        spatial: pendingApply.settings,
-        separationScore: pendingApply.separationScore,
-        appliedAt: 'Hoy',
-      },
-      target,
-    );
-    setWallpapersState(nextState);
-    setIsApplyDialogOpen(false);
-    setPendingApply(null);
-    setLastAppliedNotice(`"${selectedPhoto.title}" preparado como fondo espacial para ${option?.label ?? 'tu Samsung'}.${nativeSuffix}`);
-    setView('home');
+    if (target === 'cover') {
+      setApplyError('La funda Smart View necesita una API de Samsung no disponible para esta app.');
+      return;
+    }
+    setIsApplying(true);
+    try {
+      const processed = await processImageForSpatialScene(selectedPhoto.src);
+      const [background, foreground] = await Promise.all([
+        encodeCanvasAsync(processed.backgroundCanvas, 'image/jpeg'),
+        encodeCanvasAsync(processed.foregroundCanvas, 'image/png'),
+      ]);
+      const result = await applyWallpaperViaNativeBridge(background, foreground, pendingApply.settings.intensity, target);
+      if (!result.ok) throw new Error(result.message || 'No se pudo abrir el selector de Android.');
+      setIsApplyDialogOpen(false);
+      setPendingApply(null);
+      setLastAppliedNotice(result.message || 'Confirma el fondo en Android.');
+      setView('home');
+      // The selector is responsible for applying the wallpaper; opening it is not confirmation.
+    } catch (error) {
+      setApplyError(error instanceof Error ? error.message : 'No se pudo preparar el fondo.');
+    } finally {
+      setIsApplying(false);
+    }
   };
 
   return (
@@ -311,7 +298,9 @@ export default function App() {
         photoTitle={selectedPhoto.title}
         spatialEnabled={pendingApply?.settings.enabled ?? false}
         onSelectTarget={handleConfirmTarget}
-        onClose={() => setIsApplyDialogOpen(false)}
+        busy={isApplying}
+        error={applyError}
+        onClose={() => { if (!isApplying) setIsApplyDialogOpen(false); }}
       />
 
       <AndroidInstallDialog

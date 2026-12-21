@@ -20,7 +20,8 @@ if (fs.existsSync(indexPath)) {
   let html = fs.readFileSync(indexPath, 'utf8');
   html = html
     .replaceAll('href="/', 'href="./')
-    .replaceAll('src="/', 'src="./');
+    .replaceAll('src="/', 'src="./')
+    .replace(/<script[^>]*id="vite-plugin-pwa:register-sw"[^>]*><\/script>/g, '');
   fs.writeFileSync(indexPath, html, 'utf8');
 }
 

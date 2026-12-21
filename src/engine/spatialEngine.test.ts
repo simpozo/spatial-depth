@@ -184,27 +184,33 @@ import {
   isNativeAndroidRuntime,
 } from './androidBridge';
 
-test('androidBridge requires native live-wallpaper bridge and opens Android confirmation UI', () => {
+test('androidBridge transfers bounded chunks and reports selector status without claiming applied wallpaper', async () => {
   assert.equal(isNativeAndroidRuntime({}), false);
-  const webRes = applyWallpaperViaNativeBridge('bg', 'fg', 75, 'both', {});
+  const webRes = await applyWallpaperViaNativeBridge('AAAA', 'AAAA', 75, 'both', {});
   assert.equal(webRes.ok, false);
-
-  const calls: Array<{ background: string; foreground: string; intensity: number; target: string }> = [];
+  const calls: Array<{ layer: string; chunk: string }> = [];
   const fakeAndroidWin = {
     SamsungWallpaperBridge: {
       isNativeAndroid: () => true,
-      applySpatialWallpaper: (background: string, foreground: string, intensity: number, target: string) => {
-        calls.push({ background, foreground, intensity, target });
-        return 'OPENED';
+      beginSpatialWallpaper: (intensity: number, target: string) => {
+        assert.equal(intensity, 82); assert.equal(target, 'lock'); return 'test-id';
       },
+      appendSpatialLayer: (id: string, layer: string, chunk: string) => {
+        assert.equal(id, 'test-id'); calls.push({ layer, chunk }); return 'OK';
+      },
+      finishSpatialWallpaper: () => 'PROCESSING',
+      getSpatialWallpaperStatus: () => 'OPENED',
+      cancelSpatialWallpaper: () => {},
     },
   };
-
   assert.equal(isNativeAndroidRuntime(fakeAndroidWin), true);
-  const nativeRes = applyWallpaperViaNativeBridge('bg-data', 'fg-data', 82, 'lock', fakeAndroidWin);
+  const bg = 'A'.repeat(65540);
+  const nativeRes = await applyWallpaperViaNativeBridge('data:image/jpeg;base64,' + bg, 'data:image/png;base64,AAAA', 82, 'lock', fakeAndroidWin);
   assert.equal(nativeRes.ok, true);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].target, 'lock');
-  assert.equal(calls[0].intensity, 82);
+  assert.equal(calls.filter(x => x.layer === 'background').map(x => x.chunk).join(''), bg);
+  assert.ok(calls.every(x => x.chunk.length <= 32768));
+  fakeAndroidWin.SamsungWallpaperBridge.getSpatialWallpaperStatus = () => 'ERROR:selector no disponible';
+  const failure = await applyWallpaperViaNativeBridge('AAAA', 'AAAA', 82, 'lock', fakeAndroidWin);
+  assert.equal(failure.ok, false);
+  assert.equal(failure.message, 'selector no disponible');
 });
-
