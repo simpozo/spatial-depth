@@ -139,8 +139,9 @@ export function SpatialCanvas({
     variant,
     autoSway,
     manualTilt,
+    gyroActive,
   });
-  propsRef.current = { spatial, inspectMode, variant, autoSway, manualTilt };
+  propsRef.current = { spatial, inspectMode, variant, autoSway, manualTilt, gyroActive };
 
   const currentTiltRef = useRef<TiltVector>({ x: 0, y: 0 });
   const targetTiltRef = useRef<TiltVector>({ x: 0, y: 0 });
@@ -194,11 +195,12 @@ export function SpatialCanvas({
       variant: viewVariant,
       autoSway: sway,
       manualTilt: forcedTilt,
+      gyroActive: sensorActive,
     } = propsRef.current;
 
-    if (forcedTilt) {
+    if (forcedTilt && !sensorActive) {
       targetTiltRef.current = forcedTilt;
-    } else if (sway && !isPointerActiveRef.current && sp.enabled) {
+    } else if (sway && !sensorActive && !isPointerActiveRef.current && sp.enabled) {
       const t = performance.now() / 1000;
       targetTiltRef.current = {
         x: Math.sin(t * 1.15) * 0.78,
@@ -207,7 +209,7 @@ export function SpatialCanvas({
     }
 
     const activeTarget = sp.enabled ? targetTiltRef.current : { x: 0, y: 0 };
-    const nextTilt = smoothTilt(currentTiltRef.current, activeTarget, 0.16);
+    const nextTilt = smoothTilt(currentTiltRef.current, activeTarget, sensorActive ? 0.65 : 0.16);
     currentTiltRef.current = nextTilt;
 
     if (containerRef.current) {
@@ -296,7 +298,7 @@ export function SpatialCanvas({
 
     const dx = Math.abs(activeTarget.x - nextTilt.x);
     const dy = Math.abs(activeTarget.y - nextTilt.y);
-    if ((sway && !isPointerActiveRef.current && sp.enabled) || dx > 0.002 || dy > 0.002) {
+    if ((sway && !sensorActive && !isPointerActiveRef.current && sp.enabled) || dx > 0.002 || dy > 0.002) {
       scheduleRender();
     }
   };
@@ -310,7 +312,7 @@ export function SpatialCanvas({
         rafRef.current = null;
       }
     };
-  }, [layers, spatial, inspectMode, variant, autoSway, manualTilt]);
+  }, [layers, spatial, inspectMode, variant, autoSway, manualTilt, gyroActive]);
 
   // Listen to real Samsung gyroscope / accelerometer when enabled
   useEffect(() => {
@@ -327,7 +329,7 @@ export function SpatialCanvas({
   }, [gyroActive, spatial.enabled]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!interactive || !spatial.enabled) return;
+    if (!interactive || !spatial.enabled || gyroActive) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
     const ny = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1;
@@ -340,7 +342,7 @@ export function SpatialCanvas({
   };
 
   const handlePointerLeave = () => {
-    if (!interactive) return;
+    if (!interactive || gyroActive) return;
     isPointerActiveRef.current = false;
     if (!manualTilt) {
       targetTiltRef.current = { x: 0, y: 0 };

@@ -20,6 +20,7 @@ import android.util.Log
 import java.io.File
 import kotlin.math.max
 import kotlin.math.abs
+import kotlin.math.exp
 
 /** Draws only on a dedicated render thread, never from Android's UI thread. */
 class SpatialWallpaperService : WallpaperService() {
@@ -47,6 +48,9 @@ class SpatialWallpaperService : WallpaperService() {
         private var centerY: Float? = null
         private var intensity = 75f
         private var lastFrame = 0L
+        private var useHardwareCanvas = true
+        private var hardwareCanvasUsed = false
+        private val layerBounds = RectF()
         private val rotation = FloatArray(9)
         private val remapped = FloatArray(9)
         private val orientation = FloatArray(3)
@@ -85,8 +89,14 @@ class SpatialWallpaperService : WallpaperService() {
                     loadLayers()
                     centerX = null
                     centerY = null
+                    targetX = 0f
+                    targetY = 0f
+                    tiltX = 0f
+                    tiltY = 0f
+                    lastFrame = 0L
                     rotationSensor?.let {
-                        sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI, handler)
+                        // Request fresh orientation samples at about 100 Hz, without batching.
+                        sensorManager.registerListener(this, it, 10_000, 0, handler)
                     }
                     scheduleFrame()
                 }
@@ -97,7 +107,13 @@ class SpatialWallpaperService : WallpaperService() {
             super.onSurfaceCreated(holder)
             holderRef = holder
             surfaceReady = true
-            handler.post { loadLayers(); scheduleFrame() }
+            handler.post {
+                useHardwareCanvas = true
+                hardwareCanvasUsed = false
+                lastFrame = 0L
+                loadLayers()
+                scheduleFrame()
+            }
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -125,7 +141,7 @@ class SpatialWallpaperService : WallpaperService() {
             if (centerY == null) centerY = y
             targetX = ((x - (centerX ?: x)) / 0.48f).coerceIn(-1f, 1f)
             targetY = ((y - (centerY ?: y)) / 0.48f).coerceIn(-1f, 1f)
-            scheduleFrame()
+            if (abs(targetX - tiltX) > .002f || abs(targetY - tiltY) > .002f) scheduleFrame()
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -133,22 +149,40 @@ class SpatialWallpaperService : WallpaperService() {
         private fun scheduleFrame() {
             if (stopped || !surfaceReady || framePending) return
             framePending = true
-            handler.postDelayed(frame, max(0L, 34L - (SystemClock.uptimeMillis() - lastFrame)))
+            // Pace by frame start, not by completion of the previous draw.
+            handler.postDelayed(frame, max(0L, 16L - (SystemClock.uptimeMillis() - lastFrame)))
         }
 
         private fun renderFrame() {
             val holder = holderRef ?: return
             if (!surfaceReady || stopped || !holder.surface.isValid) return
+            val now = SystemClock.uptimeMillis()
+            val elapsed = if (lastFrame == 0L) 16L else (now - lastFrame).coerceIn(1L, 50L)
+            lastFrame = now
             var canvas: Canvas? = null
             try {
-                canvas = holder.lockCanvas()
+                // Accelerate bitmap compositing on supported surfaces. Choose the fallback only
+                // before submitting a hardware frame, since canvas modes cannot always be mixed.
+                if (useHardwareCanvas) {
+                    try {
+                        canvas = holder.lockHardwareCanvas()
+                        hardwareCanvasUsed = true
+                    } catch (e: RuntimeException) {
+                        if (hardwareCanvasUsed) throw e
+                        useHardwareCanvas = false
+                        Log.w(TAG, "Canvas GPU no disponible; usando CPU", e)
+                    }
+                }
+                if (!useHardwareCanvas) canvas = holder.lockCanvas()
                 val surfaceCanvas = canvas
                 if (surfaceCanvas != null) {
                     val w = surfaceCanvas.width.toFloat()
                     val h = surfaceCanvas.height.toFloat()
                     surfaceCanvas.drawColor(android.graphics.Color.BLACK)
-                    tiltX += (targetX - tiltX) * .35f
-                    tiltY += (targetY - tiltY) * .35f
+                    // Short time constant (~18 ms) to reduce lag while still filtering jitter.
+                    val alpha = (1.0 - exp(-elapsed.toDouble() / 18.0)).toFloat()
+                    tiltX += (targetX - tiltX) * alpha
+                    tiltY += (targetY - tiltY) * alpha
                     if (background == null) {
                         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = android.graphics.Color.WHITE
@@ -165,7 +199,6 @@ class SpatialWallpaperService : WallpaperService() {
                 Log.w(TAG, "No se pudo renderizar cuadro", e)
             } finally {
                 if (canvas != null) try { holder.unlockCanvasAndPost(canvas) } catch (e: Exception) { Log.w(TAG, "Surface cerrada", e) }
-                lastFrame = SystemClock.uptimeMillis()
             }
             if (visible && (abs(targetX - tiltX) > .002f || abs(targetY - tiltY) > .002f)) scheduleFrame()
         }
@@ -176,7 +209,8 @@ class SpatialWallpaperService : WallpaperService() {
             val dh = bitmap.height * fit
             val left = (w - dw) / 2f + dx
             val top = (h - dh) / 2f + dy
-            canvas.drawBitmap(bitmap, null, RectF(left, top, left + dw, top + dh), paint)
+            layerBounds.set(left, top, left + dw, top + dh)
+            canvas.drawBitmap(bitmap, null, layerBounds, paint)
         }
 
         override fun onDestroy() {
