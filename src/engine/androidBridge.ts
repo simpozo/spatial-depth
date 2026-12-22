@@ -68,7 +68,8 @@ export async function applyWallpaperViaNativeBridge(
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       const status = bridge.getSpatialWallpaperStatus();
-      if (status === 'OPENED') return { usedNativeBridge: true, ok: true, message: 'Confirma la pantalla de destino en el selector de fondos animados de Android.' };
+      if (status === 'APPLIED') return { usedNativeBridge: true, ok: true, message: target === 'home' ? 'Escena de inicio actualizada; se conserva la de bloqueo.' : target === 'lock' ? 'Escena de bloqueo actualizada; se conserva la de inicio.' : 'Ambas escenas actualizadas.' };
+      if (status === 'OPENED') return { usedNativeBridge: true, ok: true, message: 'Escena guardada. Si Android solicita activar el fondo, confirma el destino. Si solo ofrece inicio y bloqueo juntos, puedes activar ambos y configurar sus escenas por separado desde esta app.' };
       if (status !== 'PROCESSING') throw new Error(status.replace(/^ERROR:/, '') || 'Error al abrir el selector.');
       await sleep(150);
     }

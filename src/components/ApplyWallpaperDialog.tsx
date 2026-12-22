@@ -71,6 +71,7 @@ export function ApplyWallpaperDialog({
         <div className="px-4 pb-5 pt-1 space-y-2">
           {busy && <p role="status" className="p-3 text-blue-600">Preparando fondo animado…</p>}
           {error && <p role="alert" className="p-3 text-red-600">{error}</p>}
+          <p className="px-2 text-xs text-slate-500 dark:text-slate-400">Inicio y bloqueo guardan escenas independientes. Si Android pide activar el fondo por primera vez, confirma el destino en su selector.</p>
           {WALLPAPER_TARGET_OPTIONS.map((option) => {
             const Icon = TARGET_ICONS[option.id];
             return (
